@@ -131,43 +131,102 @@ window.azekaStop=function(){
  document.getElementById("load-text").textContent="The download stopped. Check your internet.";
  document.getElementById("again").style.display="block";
 };
-// A dropped or stalled download continues from where it stopped.
+/*loader*/
+// Claude 082 loader. FILES: name -> [address, bytes, key]. Files are kept on
+// the phone (Cache Storage) under a key made from their content, so the next
+// visit downloads only what changed. A dropped download goes on where it
+// stopped. more.zip is fetched while the hub is already open.
+const FILES={"game.zip": ["game.zip?v=f4eddfe9e16e", 12345026, "f4eddfe9e16e"], "more.zip": ["more.zip?v=1ffcde63ec54", 20287215, "1ffcde63ec54"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
 const F=window.fetch.bind(window);
-window.fetch=function(u,i){
- const url=String((u&&u.url)||u);
- if(!url.split("?")[0].endsWith("game.zip"))return F(u,i);
- let total=0;
- const open=async function(from){
-  const r=await F(url,from?{headers:{Range:"bytes="+from+"-"}}:{});
-  if(!r.ok)throw new Error("game data: "+r.status);
-  if(!from)total=Number(r.headers.get("Content-Length"))||0;
-  return {rd:r.body.getReader(),skip:from&&r.status!==206?from:0};
- };
- const late=function(p){let t;return Promise.race([p,new Promise(function(_,no){t=setTimeout(function(){no(new Error("stalled"))},20000)})]).finally(function(){clearTimeout(t)})};
- return open(0).then(function(o){
-  const stream=new ReadableStream({async start(c){
-   let got=0,fails=0;
-   for(;;){
-    try{
-     if(!o)o=await late(open(got));
-     const x=await late(o.rd.read());
-     if(x.done){if(total&&got<total)throw new Error("cut short");break}
-     let v=x.value;
-     if(o.skip){const k=Math.min(o.skip,v.length);o.skip-=k;v=v.subarray(k)}
-     if(v.length){got+=v.length;fails=0;c.enqueue(v)}
-    }catch(e){
-     if(o)o.rd.cancel().catch(function(){});
-     o=null;
-     if(++fails>6){c.error(e);return}
-     await new Promise(function(r){setTimeout(r,700*fails)});
-    }
-   }
-   c.close();
-  }});
-  const h={"Content-Type":"application/zip"};if(total)h["Content-Length"]=String(total);
-  return new Response(stream,{status:200,headers:h});
- });
+const BOX="azeka-files";
+const box=function(){return new Promise(function(ok){ok(caches.open(BOX))}).catch(function(){return null})};
+const keyOf=function(n){return location.origin+"/azeka-cache/"+n+"-"+FILES[n][2]};
+const kept=async function(n){try{const b=await box();return b?await b.match(keyOf(n)):null}catch(e){return null}};
+const keep=async function(n,blob,type){
+ try{
+  const b=await box();if(!b)return;
+  for(const q of await b.keys())if(q.url.includes("/azeka-cache/"+n+"-")&&q.url!==keyOf(n))await b.delete(q);
+  await b.put(keyOf(n),new Response(blob,{headers:{"Content-Type":type,"Content-Length":String(blob.size)}}));
+ }catch(e){}
 };
+const late=function(p){let t;return Promise.race([p,new Promise(function(_,no){t=setTimeout(function(){no(new Error("stalled"))},20000)})]).finally(function(){clearTimeout(t)})};
+// Reads one file from start to end; each(chunk) gets the bytes in order.
+const read=async function(n,each,tries){
+ const url=FILES[n][0],total=FILES[n][1];
+ let got=0,fails=0,rd=null,skip=0;
+ for(;;){
+  try{
+   if(!rd){
+    const r=await late(F(url,got?{headers:{Range:"bytes="+got+"-"}}:{}));
+    if(!r.ok)throw new Error(n+": "+r.status);
+    rd=r.body.getReader();skip=got&&r.status!==206?got:0;
+   }
+   const x=await late(rd.read());
+   if(x.done){if(got<total)throw new Error("cut short");return}
+   let v=x.value;
+   if(skip){const k=Math.min(skip,v.length);skip-=k;v=v.subarray(k)}
+   if(v.length){got+=v.length;fails=0;each(v,got/total)}
+  }catch(e){
+   if(rd)rd.cancel().catch(function(){});
+   rd=null;
+   if(++fails>tries)throw e;
+   await new Promise(function(r){setTimeout(r,Math.min(700*fails,5000))});
+  }
+ }
+};
+let more=null;
+const fetchMore=function(){
+ if(more)return more;
+ window.azekaMore=0;
+ more=(async function(){
+  const k=await kept("more.zip");
+  if(k){const b=await k.arrayBuffer();if(b.byteLength===FILES["more.zip"][1])return b}
+  const list=[];
+  await read("more.zip",function(v,part){list.push(v);window.azekaMore=Math.min(part,.99)},1e9);
+  const blob=new Blob(list);
+  keep("more.zip",blob,"application/zip");
+  return blob.arrayBuffer();
+ })();
+ return more;
+};
+window.azekaReady=function(engine){
+ fetchMore().then(function(b){engine.copyToFS("/tmp/more.zip",b);window.azekaMore=2});
+};
+// The engine travels as engine.zip (9.5 MB, not 32) and is unpacked here.
+const unpack=typeof DecompressionStream==="function";
+const body=async function(n){
+ const k=await kept(n);
+ if(k&&n==="game.zip")setTimeout(fetchMore,0);
+ if(k)return k.body;
+ const list=[];
+ return new ReadableStream({async start(c){
+  try{
+   await read(n,function(v){list.push(v);c.enqueue(v)},6);
+   c.close();
+   keep(n,new Blob(list),"application/zip");
+   if(n==="game.zip")fetchMore();
+  }catch(e){c.error(e)}
+ }});
+};
+// Passes on only the bytes from..to of a stream.
+const slice=function(from,to){
+ let at=0;
+ return new TransformStream({transform:function(v,c){
+  const a=Math.max(0,from-at),b=Math.min(v.length,to-at);
+  at+=v.length;
+  if(b>a)c.enqueue(v.slice(a,b));
+ }});
+};
+window.fetch=async function(u,i){
+ const n=String((u&&u.url)||u).split("?")[0].split("/").pop();
+ if(n==="game.zip")return new Response(await body(n),{headers:{"Content-Type":"application/zip","Content-Length":String(FILES[n][1])}});
+ if(n==="index.wasm"&&unpack){
+  const e=FILES["engine.zip"],b=await body("engine.zip");
+  return new Response(b.pipeThrough(slice(e[3],e[3]+e[4])).pipeThrough(new DecompressionStream("deflate-raw")),{headers:{"Content-Type":"application/wasm","Content-Length":String(e[5])}});
+ }
+ return F(u,i);
+};
+/*end loader*/
 }</script>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
@@ -191,7 +250,7 @@ window.fetch=function(u,i){
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":84578815,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":12345026,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
@@ -293,6 +352,7 @@ const engine = new Engine(GODOT_CONFIG);
 			},
 		}).then(() => {
 			setStatusMode('hidden');
+			azekaReady(engine);
 		}, displayFailureNotice);
 	}
 }());
