@@ -90,17 +90,90 @@ body {
 	text-align: center;
 	z-index: 1;
 }
-#rotate{display:none;position:fixed;inset:0;z-index:9;background:#101a33;color:#fff;font:600 18px/1.5 system-ui,sans-serif;text-align:center;align-items:center;justify-content:center;padding:24px}
-#rotate b{display:block;font-size:44px;margin-bottom:8px;color:#ffd47c}
-@media (orientation:portrait) and (max-width:900px){#rotate{display:flex}}
+/* azeka-turn */
+html.turned #canvas{position:fixed!important;top:0!important;left:100vw!important;transform-origin:0 0;transform:rotate(90deg)}
+#status-splash.fullsize--true{height:auto;max-height:55%;bottom:22%}
+#status-progress{accent-color:#ffd47c;height:10px}
+#load-note{position:absolute;left:0;right:0;bottom:calc(10% + 22px);padding:0 24px;text-align:center;color:#fff;font:600 16px/1.45 system-ui,sans-serif}
+#load-note b{color:#ffd47c}
+#turn-note{display:none}
+html.turned #turn-note{display:block}
+#again{display:none;margin:10px auto 0;padding:14px 28px;border:0;border-radius:24px;background:#ffd47c;color:#101a33;font:700 17px system-ui,sans-serif;touch-action:manipulation}
 		</style>
 
+		<script>{
+// azeka-turn: some phones never turn the page (rotation lock, or the link opened
+// inside another app). Then the game is drawn sideways instead of waiting.
+const real=function(k){const d=Object.getOwnPropertyDescriptor(window,k)||Object.getOwnPropertyDescriptor(Window.prototype,k);return d.get.bind(window)};
+const W=real("innerWidth"),H=real("innerHeight");
+const touch=navigator.maxTouchPoints>0&&matchMedia("(pointer:coarse)").matches;
+const turned=function(){return touch&&H()>W()};
+Object.defineProperty(window,"innerWidth",{configurable:true,get:function(){return turned()?H():W()}});
+Object.defineProperty(window,"innerHeight",{configurable:true,get:function(){return turned()?W():H()}});
+for(const T of [window.Touch,window.MouseEvent]){
+ if(!T)continue;
+ const x=Object.getOwnPropertyDescriptor(T.prototype,"clientX").get,y=Object.getOwnPropertyDescriptor(T.prototype,"clientY").get;
+ Object.defineProperty(T.prototype,"clientX",{configurable:true,get:function(){return turned()?y.call(this):x.call(this)}});
+ Object.defineProperty(T.prototype,"clientY",{configurable:true,get:function(){return turned()?W()-x.call(this):y.call(this)}});
+}
+const mark=function(){document.documentElement.classList.toggle("turned",turned())};
+mark();
+for(const e of ["resize","orientationchange","pageshow"])addEventListener(e,function(){mark();setTimeout(mark,350)});
+addEventListener("DOMContentLoaded",function(){
+ const c=document.getElementById("canvas"),box=c.getBoundingClientRect.bind(c);
+ c.getBoundingClientRect=function(){return turned()?new DOMRect(0,0,H(),W()):box()};
+ document.getElementById("again").addEventListener("click",function(){location.reload()});
+});
+window.azekaLoad=function(now,total){
+ document.getElementById("load-text").textContent=total>0?(now>=total?"Starting the game, one moment":"Loading "+Math.floor(100*now/total)+"%"):"Loading";
+};
+window.azekaStop=function(){
+ document.getElementById("load-text").textContent="The download stopped. Check your internet.";
+ document.getElementById("again").style.display="block";
+};
+// A dropped or stalled download continues from where it stopped.
+const F=window.fetch.bind(window);
+window.fetch=function(u,i){
+ const url=String((u&&u.url)||u);
+ if(!url.split("?")[0].endsWith("game.zip"))return F(u,i);
+ let total=0;
+ const open=async function(from){
+  const r=await F(url,from?{headers:{Range:"bytes="+from+"-"}}:{});
+  if(!r.ok)throw new Error("game data: "+r.status);
+  if(!from)total=Number(r.headers.get("Content-Length"))||0;
+  return {rd:r.body.getReader(),skip:from&&r.status!==206?from:0};
+ };
+ const late=function(p){let t;return Promise.race([p,new Promise(function(_,no){t=setTimeout(function(){no(new Error("stalled"))},20000)})]).finally(function(){clearTimeout(t)})};
+ return open(0).then(function(o){
+  const stream=new ReadableStream({async start(c){
+   let got=0,fails=0;
+   for(;;){
+    try{
+     if(!o)o=await late(open(got));
+     const x=await late(o.rd.read());
+     if(x.done){if(total&&got<total)throw new Error("cut short");break}
+     let v=x.value;
+     if(o.skip){const k=Math.min(o.skip,v.length);o.skip-=k;v=v.subarray(k)}
+     if(v.length){got+=v.length;fails=0;c.enqueue(v)}
+    }catch(e){
+     if(o)o.rd.cancel().catch(function(){});
+     o=null;
+     if(++fails>6){c.error(e);return}
+     await new Promise(function(r){setTimeout(r,700*fails)});
+    }
+   }
+   c.close();
+  }});
+  const h={"Content-Type":"application/zip"};if(total)h["Content-Length"]=String(total);
+  return new Response(stream,{status:200,headers:h});
+ });
+};
+}</script>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
 <link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
 
 	</head>
 	<body>
-		<div id="rotate"><div><b>↻</b>Turn your phone sideways to play Azeka.</div></div>
 		<canvas id="canvas">
 			Your browser does not support the canvas tag.
 		</canvas>
@@ -113,11 +186,12 @@ body {
 			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
 			<progress id="status-progress"></progress>
 			<div id="status-notice"></div>
+			<div id="load-note"><span id="turn-note">Turn your phone sideways to play.</span><b id="load-text">Loading</b><button id="again">Try again</button></div>
 		</div>
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":84552842,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":84555766,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
@@ -157,6 +231,7 @@ const engine = new Engine(GODOT_CONFIG);
 
 	function displayFailureNotice(err) {
 		console.error(err);
+		azekaStop();
 		if (err instanceof Error) {
 			setStatusNotice(err.message);
 		} else if (typeof err === 'string') {
@@ -207,6 +282,7 @@ const engine = new Engine(GODOT_CONFIG);
 		setStatusMode('progress');
 		engine.startGame({
 			'onProgress': function (current, total) {
+				azekaLoad(current, total);
 				if (current > 0 && total > 0) {
 					statusProgress.value = current;
 					statusProgress.max = total;
