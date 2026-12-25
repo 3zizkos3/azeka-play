@@ -136,7 +136,7 @@ window.azekaStop=function(){
 // the phone (Cache Storage) under a key made from their content, so the next
 // visit downloads only what changed. A dropped download goes on where it
 // stopped. more.zip is fetched while the hub is already open.
-const FILES={"game.zip": ["game.zip?v=bb4334e6ab62", 23950552, "bb4334e6ab62"], "more.zip": ["more.zip?v=e98d0b5be340", 29293492, "e98d0b5be340"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
+const FILES={"game.zip": ["game.zip?v=44daf66df931", 23656735, "44daf66df931"], "more.zip": ["more.zip?v=a2a4ccc80686", 26355136, "a2a4ccc80686"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
 const F=window.fetch.bind(window);
 const BOX="azeka-files";
 const box=function(){return new Promise(function(ok){ok(caches.open(BOX))}).catch(function(){return null})};
@@ -190,8 +190,140 @@ const fetchMore=function(){
  return more;
 };
 window.azekaReady=function(engine){
- fetchMore().then(function(b){engine.copyToFS("/tmp/more.zip",b);window.azekaMore=2});
+ // The game has its own copy now: this one is let go (29 MB).
+ fetchMore().then(function(b){engine.copyToFS("/tmp/more.zip",b);window.azekaMore=2;more=Promise.resolve(null)});
 };
+// Checkpoint 126 (owner: the phone lags after going home and coming back).
+// While the page can't be seen nothing plays or computes; a new window size is
+// passed on once it has settled, as a phone turning round sends several.
+const sounds=[];
+for(const k of ["AudioContext","webkitAudioContext"]){
+ const A=window[k];
+ if(A)window[k]=class extends A{constructor(o){super(o);sounds.push(this)}};
+}
+const rest=function(){
+ const off=document.hidden;
+ for(const c of sounds)if(c.state!=="closed")(off?c.suspend():c.resume()).catch(function(){});
+ window.azekaMusic.rest(off);
+};
+document.addEventListener("visibilitychange",rest);
+addEventListener("pageshow",rest);
+{
+ const w=Object.getOwnPropertyDescriptor(window,"innerWidth").get,h=Object.getOwnPropertyDescriptor(window,"innerHeight").get;
+ let kept=null,next=null,since=0;
+ const size=function(){
+  const a=[w(),h()],t=performance.now();
+  if(!kept||document.getElementById("status"))return kept=a;
+  if(a[0]===kept[0]&&a[1]===kept[1]){next=null;return kept}
+  if(!next||next[0]!==a[0]||next[1]!==a[1]){next=a;since=t}
+  if(!document.hidden&&t-since>300){kept=a;next=null}
+  return kept;
+ };
+ Object.defineProperty(window,"innerWidth",{configurable:true,get:function(){return size()[0]}});
+ Object.defineProperty(window,"innerHeight",{configurable:true,get:function(){return size()[1]}});
+}
+// Checkpoint 126. Two habits of the engine that cost phones time and memory:
+{
+ const P=window.WebGL2RenderingContext&&WebGL2RenderingContext.prototype;
+ if(P){
+  // It asks after every single shader whether it was built. The question makes
+  // the browser build it on the spot, even when it kept the finished program
+  // from the last visit. Whether the finished program works is still asked.
+  const ask=P.getShaderParameter;
+  P.getShaderParameter=function(s,k){return k===35713?true:ask.call(this,s,k)};
+  // Every layer of the picture gets buffers of 2 MB for 16384 pieces, some
+  // forty of them; a layer here has a few hundred. They start small and grow
+  // when more is put in.
+  const FULL=2097152,small=new WeakMap();
+  const make=P.bufferData,put=P.bufferSubData,copy=P.copyBufferSubData;
+  P.bufferData=function(t,d){
+   if(t===34962&&arguments.length===3){
+    const b=this.getParameter(34964);
+    if(d===FULL&&b){small.set(b,131072);return make.call(this,t,131072,arguments[2])}
+    if(b)small.delete(b);
+   }
+   return make.apply(this,arguments);
+  };
+  P.bufferSubData=function(t,at,d,from,n){
+   if(t===34962){
+    const b=this.getParameter(34964),has=b&&small.get(b);
+    if(has){
+     const need=at+(n||(d.byteLength/(d.BYTES_PER_ELEMENT||1)-(from||0)))*(d.BYTES_PER_ELEMENT||1);
+     if(need>has){
+      let more=has;while(more<need)more*=2;
+      if(more>=FULL){more=FULL;small.delete(b)}else small.set(b,more);
+      let side=null;
+      if(at>0){side=this.createBuffer();this.bindBuffer(36663,side);make.call(this,36663,at,35040);copy.call(this,t,36663,0,0,at)}
+      make.call(this,t,more,35040);
+      if(side){copy.call(this,36663,t,0,0,at);this.bindBuffer(36663,null);this.deleteBuffer(side)}
+     }
+    }
+   }
+   return put.apply(this,arguments);
+  };
+ }
+}
+// The music is streamed by the browser. Unpacked inside the game, four songs
+// took 175 MB and stopped the picture each time. Two players take turns: a new
+// song, or the same one from its start, fades in while the old one fades out.
+const SONGS={"hub": ["music/hub.ogg?v=b0e92f1696", "music/hub.mp3?v=b0e92f1696", true], "battle": ["music/battle.ogg?v=d8d0a6ef6d", "music/battle.mp3?v=d8d0a6ef6d", true], "boss": ["music/boss.ogg?v=b33b7547aa", "music/boss.mp3?v=b33b7547aa", true], "victory": ["music/victory.ogg?v=d8687e5bfd", "music/victory.mp3?v=d8687e5bfd", false]};
+window.azekaMusic=(function(){
+ const kind=new Audio().canPlayType('audio/ogg; codecs="vorbis"')?0:1;
+ const quiet="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+ let ctx=null,decks=[],at=0,now="",loud=0,asleep=false,opened=false;
+ const fade=function(d,v,s){const t=ctx.currentTime,g=d.g.gain;const from=g.value;g.cancelScheduledValues(t);g.setValueAtTime(from,t);g.linearRampToValueAtTime(v,t+s)};
+ const go=function(d){if(!asleep&&d.song&&d.el.paused){const p=d.el.play();if(p)p.catch(function(){})}};
+ const build=function(){
+  const A=window.AudioContext||window.webkitAudioContext;
+  if(!A)return false;
+  ctx=new A({latencyHint:"playback"});
+  for(let i=0;i<2;i++){
+   const el=new Audio(),g=ctx.createGain(),d={el:el,g:g,song:""};
+   el.preload="auto";g.gain.value=0;
+   ctx.createMediaElementSource(el).connect(g);g.connect(ctx.destination);
+   el.addEventListener("timeupdate",function(){if(d===decks[at]&&d.song===now&&SONGS[now]&&SONGS[now][2]&&el.duration-el.currentTime<1.6)swap(1.5)});
+   el.addEventListener("error",function(){if(d.song)setTimeout(function(){if(d===decks[at]&&d.song===now&&el.error){el.load();go(d)}},8000)});
+   decks.push(d);
+  }
+  return true;
+ };
+ const swap=function(s){
+  const old=decks[at];at=1-at;const d=decks[at];
+  fade(old,0,s);
+  setTimeout(function(){if(old!==decks[at]){old.el.pause();old.song=""}},s*1000+150);
+  d.song=now;d.el.src=SONGS[now][kind];
+  d.g.gain.cancelScheduledValues(0);d.g.gain.setValueAtTime(0,ctx.currentTime);
+  fade(d,loud,SONGS[now][2]?s:.05);go(d);
+ };
+ const touch=function(){
+  if(!ctx)return;
+  if(ctx.state!=="running"&&!asleep)ctx.resume().catch(function(){});
+  if(!opened){ // iPhones want each player started by a touch once
+   opened=true;const d=decks[1-at];
+   if(!d.song){d.el.src=quiet;const p=d.el.play();if(p)p.catch(function(){})}
+  }
+  go(decks[at]);
+ };
+ for(const e of ["pointerup","touchend","keydown","click"])addEventListener(e,touch,true);
+ return {
+  want:function(name,volume){
+   if(!ctx&&!build())return;
+   if(name&&!SONGS[name])return;
+   loud=volume;
+   if(name===now){if(name)fade(decks[at],loud,.35);return}
+   now=name;
+   if(name)swap(1.6);
+   else{const d=decks[at];fade(d,0,.9);setTimeout(function(){if(!now)d.el.pause()},1100)}
+  },
+  rest:function(off){
+   asleep=off;
+   if(!ctx)return;
+   if(off)for(const d of decks)d.el.pause();
+   else if(now)go(decks[at]);
+  },
+  state:function(){return {now:now,kind:kind,ctx:ctx&&ctx.state,decks:decks.map(function(d){return [d.song,d.el.paused,+d.el.currentTime.toFixed(1),+d.g.gain.value.toFixed(3),d.el.error&&d.el.error.code]})}}
+ };
+})();
 // The engine travels as engine.zip (9.5 MB, not 32) and is unpacked here.
 const unpack=typeof DecompressionStream==="function";
 const body=async function(n){
@@ -250,7 +382,7 @@ window.fetch=async function(u,i){
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":23950552,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":23656735,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
