@@ -136,7 +136,7 @@ window.azekaStop=function(){
 // the phone (Cache Storage) under a key made from their content, so the next
 // visit downloads only what changed. A dropped download goes on where it
 // stopped. more.zip is fetched while the hub is already open.
-const FILES={"game.zip": ["game.zip?v=e2ea9eaa005b", 25257586, "e2ea9eaa005b"], "more.zip": ["more.zip?v=07484adfd88b", 30332345, "07484adfd88b"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
+const FILES={"game.zip": ["game.zip?v=e391053fedad", 25295628, "e391053fedad"], "more.zip": ["more.zip?v=ca4bf9b57575", 33948605, "ca4bf9b57575"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
 const F=window.fetch.bind(window);
 const BOX="azeka-files";
 const box=function(){return new Promise(function(ok){ok(caches.open(BOX))}).catch(function(){return null})};
@@ -382,7 +382,7 @@ window.fetch=async function(u,i){
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":25257586,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":25295628,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
