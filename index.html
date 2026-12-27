@@ -136,7 +136,7 @@ window.azekaStop=function(){
 // the phone (Cache Storage) under a key made from their content, so the next
 // visit downloads only what changed. A dropped download goes on where it
 // stopped. more.zip is fetched while the hub is already open.
-const FILES={"game.zip": ["game.zip?v=da5a717aae96", 25897182, "da5a717aae96"], "more.zip": ["more.zip?v=af68b228bcda", 39961932, "af68b228bcda"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
+const FILES={"game.zip": ["game.zip?v=6bcd8e36e0cb", 25932601, "6bcd8e36e0cb"], "more.zip": ["more.zip?v=ca33a4a30704", 41071239, "ca33a4a30704"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
 const F=window.fetch.bind(window);
 const BOX="azeka-files";
 const box=function(){return new Promise(function(ok){ok(caches.open(BOX))}).catch(function(){return null})};
@@ -371,7 +371,7 @@ window.fetch=async function(u,i){
 // looks_record.js and looks_pack.js from a real run). They are built here, several at once and off the
 // game's own thread, while the game still downloads; when the engine asks for
 // one it is handed over ready. What is not on the list is built as before.
-const LOOKS=["looks.bin?v=db461eab4b3a"];
+const LOOKS=["looks.bin?v=c3ada7789302"];
 window.azekaLooks=(function(){
  const none={opened:function(){},place:function(){},ready:function(){return true},state:function(){return null}};
  const G=window.WebGL2RenderingContext&&WebGL2RenderingContext.prototype;
@@ -524,7 +524,7 @@ window.azekaLooks=(function(){
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":25897182,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":25932601,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
