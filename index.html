@@ -136,7 +136,7 @@ window.azekaStop=function(){
 // the phone (Cache Storage) under a key made from their content, so the next
 // visit downloads only what changed. A dropped download goes on where it
 // stopped. more.zip is fetched while the hub is already open.
-const FILES={"game.zip": ["game.zip?v=5ada0fa1ac88", 25892824, "5ada0fa1ac88"], "more.zip": ["more.zip?v=af68b228bcda", 39961932, "af68b228bcda"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
+const FILES={"game.zip": ["game.zip?v=da5a717aae96", 25897182, "da5a717aae96"], "more.zip": ["more.zip?v=af68b228bcda", 39961932, "af68b228bcda"], "engine.zip": ["engine.zip?v=95e324ceb9f1", 9519962, "95e324ceb9f1", 40, 9519844, 32012415]};
 const F=window.fetch.bind(window);
 const BOX="azeka-files";
 const box=function(){return new Promise(function(ok){ok(caches.open(BOX))}).catch(function(){return null})};
@@ -190,6 +190,7 @@ const fetchMore=function(){
  return more;
 };
 window.azekaReady=function(engine){
+ azekaLooks.opened();
  // The game has its own copy now: this one is let go (29 MB).
  fetchMore().then(function(b){engine.copyToFS("/tmp/more.zip",b);window.azekaMore=2;more=Promise.resolve(null)});
 };
@@ -326,6 +327,9 @@ window.azekaMusic=(function(){
 })();
 // The engine travels as engine.zip (9.5 MB, not 32) and is unpacked here.
 const unpack=typeof DecompressionStream==="function";
+// A new player's browser is still building what the hub is drawn with: side by
+// side here it takes a part of the time it would take once the game runs.
+const looked=async function(){for(let i=0;i<100&&!azekaLooks.ready("hub");i++)await new Promise(function(r){setTimeout(r,100)})};
 const body=async function(n){
  const k=await kept(n);
  if(k&&n==="game.zip")setTimeout(fetchMore,0);
@@ -334,6 +338,7 @@ const body=async function(n){
  return new ReadableStream({async start(c){
   try{
    await read(n,function(v){list.push(v);c.enqueue(v)},6);
+   if(n==="game.zip")await looked();
    c.close();
    keep(n,new Blob(list),"application/zip");
    if(n==="game.zip")fetchMore();
@@ -358,6 +363,143 @@ window.fetch=async function(u,i){
  }
  return F(u,i);
 };
+// Checkpoint 167 (owner: "the game is very laggy for new players"). A browser
+// that never saw the game has to build some 800 drawing programs, and the
+// engine waits for each: on a Windows PC that is a stop of up to a second,
+// again and again, wherever something new is seen. Later visits have them
+// stored, so only new players met it. looks.bin lists those programs (made by
+// looks_record.js and looks_pack.js from a real run). They are built here, several at once and off the
+// game's own thread, while the game still downloads; when the engine asks for
+// one it is handed over ready. What is not on the list is built as before.
+const LOOKS=["looks.bin?v=db461eab4b3a"];
+window.azekaLooks=(function(){
+ const none={opened:function(){},place:function(){},ready:function(){return true},state:function(){return null}};
+ const G=window.WebGL2RenderingContext&&WebGL2RenderingContext.prototype;
+ if(!LOOKS||!G||window.azekaCollect||typeof DecompressionStream!=="function")return none;
+ const O={};for(const k of Object.getOwnPropertyNames(G)){const d=Object.getOwnPropertyDescriptor(G,k);if(typeof d.value==="function")O[k]=d.value}
+ const DONE=0x91B1,LINK=35714,COMPILED=35713;
+ const phone=navigator.maxTouchPoints>0&&matchMedia("(pointer:coarse)").matches;
+ const MOST=phone?4:Math.max(6,Math.min(16,(navigator.hardwareConcurrency||4)*2)); // at once
+ const ORDER=["arena","deck","race","kings","pals","vault","titan","wish","veil","sky","gate"];
+ let gl=null,together=false,book=null,open=false,late=0;
+ const todo=[],going=[],have=new Map(),places=new Set(),wish=["hub"];
+ const stat={made:0,given:0,own:0,waited:0,bad:0};
+ // The same small sum looks_pack.js uses to tell programs apart.
+ const sum=function(s){let a=2166136261,b=5381;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b,33)+c|0}return (a>>>0).toString(36)+(b>>>0).toString(36)};
+ const text=function(i){const b=book,l=b.at[i],n=b.at[i+1],t=new Array(n-l);for(let j=l;j<n;j++)t[j-l]=b.lines[b.ids[j]];let s=t.join("\n");for(const m of tune)s=s.split(m[0]).join(m[1]);return s};
+ const tune=[]; // numbers this device sets differently
+ const start=function(p){
+  const v=O.createShader.call(gl,35633),f=O.createShader.call(gl,35632),q=O.createProgram.call(gl),a=text(p[1]),b=text(p[2]);
+  O.shaderSource.call(gl,v,a);O.shaderSource.call(gl,f,b);O.compileShader.call(gl,v);O.compileShader.call(gl,f);
+  O.attachShader.call(gl,q,v);O.attachShader.call(gl,q,f);O.linkProgram.call(gl,q);
+  O.deleteShader.call(gl,v);O.deleteShader.call(gl,f);
+  const one={q:q,place:p[0],key:tune.length?sum(a)+"/"+sum(b):p[3],over:false,s:null,t:performance.now()};
+  if(!together){one.s=O.fenceSync.call(gl,0x9117,0);O.flush.call(gl)}
+  going.push(one);if(have.has(one.key))have.get(one.key).push(one);else have.set(one.key,[one]);
+ };
+ const step=function(){
+  if(!gl||!book)return;
+  if(gl.isContextLost()){todo.length=0;going.length=0;have.clear();return}
+  for(let i=going.length-1;i>=0;i--){
+   const g=going[i];
+   // Browsers that build one at a time say here when they have come this far.
+   if(!g.over&&!(together?O.getProgramParameter.call(gl,g.q,DONE):O.getSyncParameter.call(gl,g.s,0x9114)===0x9119))continue;
+   going.splice(i,1);
+   if(g.s)O.deleteSync.call(gl,g.s);
+   if(g.over)continue;
+   stat.made++;g.over=true;
+  }
+  // Behind the loading picture as many as the computer can. After that only a
+  // few, so the game keeps moving; more again for a place she is about to enter.
+  const cores=navigator.hardwareConcurrency||4,asked=wish[0]!=="hub";
+  const most=!open?(together?MOST:4):!together?1:asked?Math.ceil(MOST/2):Math.max(1,Math.min(4,cores>>2));
+  const t=performance.now();
+  while(todo.length&&going.length<most&&performance.now()-t<(open?3:12)){
+   let i=0;
+   for(const w of wish){const j=todo.findIndex(function(p){return p[0]===w});if(j>=0){i=j;break}}
+   if(open&&!wish.includes(todo[i][0]))break;
+   start(todo.splice(i,1)[0]);
+  }
+ };
+ let due=0;const tick=function(){clearTimeout(due);step();if(todo.length||going.length)due=setTimeout(tick,!open?8:together?30:60)};
+ const load=async function(){
+  try{
+   const c=document.getElementById("canvas");
+   // The engine asks for this same picture later and gets this very one.
+   gl=c&&c.getContext("webgl2",{alpha:false,antialias:false,depth:true,stencil:false,premultipliedAlpha:true,preserveDrawingBuffer:true,powerPreference:"high-performance"});
+   if(!gl)return;
+   for(const e of gl.getSupportedExtensions()||[])if(!/lose_context|debug/.test(e))gl.getExtension(e);
+   together=!!gl.getExtension("KHR_parallel_shader_compile");
+   const r=await F(LOOKS[0]);if(!r.ok)return;
+   const b=await new Response(r.body.pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+   const n=new Uint32Array(b,0,1)[0],h=JSON.parse(new TextDecoder().decode(new Uint8Array(b,4,n)));
+   h.ids=new Uint16Array(b.slice(4+n+(n&1)));h.at=[0];for(const x of h.n)h.at.push(h.at[h.at.length-1]+x);
+   book=h;for(const p of h.p){todo.push(p);places.add(p[0])}
+   tick();
+  }catch(e){console.log("looks: "+e.message)}
+ };
+ // ---- what the engine asks for
+ const src=new WeakMap(),on=new WeakMap(),real=new WeakMap(),kind=new WeakMap(),built=new WeakSet();
+ const R=function(p){return p&&real.get(p)||p};
+ G.createShader=function(k){const s=O.createShader.call(this,k);if(s)kind.set(s,k);return s};
+ G.shaderSource=function(s,t){src.set(s,t);if(this!==gl)O.shaderSource.call(this,s,t)};
+ const build=function(c,s){if(built.has(s))return;built.add(s);O.shaderSource.call(c,s,src.get(s)||"");O.compileShader.call(c,s)};
+ G.compileShader=function(s){if(this!==gl)O.compileShader.call(this,s)}; // only if it turns out to be needed
+ G.getShaderParameter=function(s,k){if(k===COMPILED)return true;return O.getShaderParameter.call(this,s,k)};
+ G.getShaderInfoLog=function(s){if(this===gl&&src.has(s))build(this,s);return O.getShaderInfoLog.call(this,s)};
+ G.attachShader=function(p,s){const l=on.get(p)||[];l.push(s);on.set(p,l);return O.attachShader.call(this,p,s)};
+ G.transformFeedbackVaryings=function(p,v,m){on.set(p,(on.get(p)||[]).concat(null));return O.transformFeedbackVaryings.call(this,p,v,m)};
+ G.linkProgram=function(p){
+  const l=on.get(p)||[];
+  if(this===gl&&book&&l.length===2&&l[0]&&l[1]){
+   const v=kind.get(l[0])===35633?l[0]:l[1],f=v===l[0]?l[1]:l[0],k=sum(src.get(v)||"")+"/"+sum(src.get(f)||""),h=have.get(k);
+   while(h&&h.length){
+    const one=h.shift(),t=performance.now();
+    if(O.getProgramParameter.call(gl,one.q,LINK)){if(!one.over)stat.made++;one.over=true;real.set(p,one.q);stat.given++;stat.waited+=performance.now()-t;return}
+    stat.bad++;O.deleteProgram.call(gl,one.q);
+   }
+   if(!tune.length&&late<8)learn(src.get(v)||"",src.get(f)||"");
+   // Still on the list: it is not needed twice.
+   const i=todo.findIndex(function(q){return q[3]===k});if(i>=0)todo.splice(i,1);
+  }
+  stat.own++;
+  for(const s of l)if(s&&this===gl)build(this,s);
+  return O.linkProgram.call(this,p);
+ };
+ // This device may write other numbers into every program than the one the
+ // list was made on. The first program that differs only in those tells which.
+ const NUM=/^(#define [A-Z_]+) ([0-9.]+u?)$/;
+ const learn=function(v,f){
+  const rows=f.split("\n").length;
+  if(rows<200)return; // the engine's small helpers have no such numbers
+  late++;
+  const bare=function(s){return s.split("\n").map(function(x){return x.replace(NUM,"$1")}).join("\n")},want=bare(f).length;
+  for(const p of book.p){
+   if(book.n[p[2]]!==rows)continue;
+   const mine=text(p[2]);
+   if(Math.abs(mine.length-f.length)>40||bare(mine).length!==want||bare(mine)!==bare(f))continue;
+   const a=mine.split("\n"),b=f.split("\n");
+   for(let i=0;i<a.length;i++)if(a[i]!==b[i]&&!tune.some(function(m){return m[0]===a[i]+"\n"}))tune.push([a[i]+"\n",b[i]+"\n"]);
+   if(tune.length){ // begin again with the right numbers
+    for(const l of have.values())for(const o of l)O.deleteProgram.call(gl,o.q);
+    have.clear();going.length=0;todo.length=0;for(const q of book.p)todo.push(q);
+    setTimeout(tick,0);
+   }
+   return;
+  }
+ };
+ for(const k of ["useProgram","getUniformLocation","getUniformBlockIndex","uniformBlockBinding","getProgramParameter","getProgramInfoLog","getAttribLocation","getActiveUniform","getActiveAttrib","getActiveUniformBlockParameter","getActiveUniformBlockName","getActiveUniforms","getUniformIndices","getFragDataLocation","validateProgram"])
+  if(O[k])G[k]=function(p){arguments[0]=R(p);return O[k].apply(this,arguments)};
+ G.deleteProgram=function(p){const r=p&&real.get(p);if(r){O.deleteProgram.call(this,r);real.delete(p)}return O.deleteProgram.call(this,p)};
+ if(document.readyState==="loading")addEventListener("DOMContentLoaded",load);else load();
+ return {
+  // The hub is open: from here on only what was asked for.
+  opened:function(){open=true;if(!phone)for(const p of ORDER)if(places.has(p)&&!wish.includes(p))wish.push(p);tick()},
+  place:function(p){const i=wish.indexOf(p);if(i>=0)wish.splice(i,1);wish.unshift(p);tick()},
+  ready:function(p){if(!book||!gl)return true;return !todo.some(function(q){return q[0]===p})&&!going.some(function(q){return q.place===p&&!q.over})},
+  state:function(){return Object.assign({together:together,todo:todo.length,going:going.length,tune:tune},stat)}
+ };
+})();
 /*end loader*/
 }</script>
 		<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png?v=3" />
@@ -382,7 +524,7 @@ window.fetch=async function(u,i){
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":25892824,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"mainPack":"game.zip","args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":false,"executable":"index","experimentalVK":false,"fileSizes":{"game.zip":25897182,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
